@@ -10,6 +10,8 @@ export function answerWithNvidia(prompt, snippets, onStatus) {
       } else if (data.answer) {
         resolve(data.answer);
       } else {
+        worker.terminate();
+        worker = undefined;
         reject(new Error(data.error));
       }
     };
