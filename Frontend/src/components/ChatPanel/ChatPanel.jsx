@@ -2,7 +2,7 @@ import { Eraser, Loader2 } from "lucide-react";
 import { ChatMessage } from "../ChatMessage/ChatMessage";
 import { PromptComposer } from "../PromptComposer/PromptComposer";
 
-export function ChatPanel({ messages, status, error, modelMode, onModelModeChange, nvidiaProgress, selectedNode, onAsk, onClear, onClearNode }) {
+export function ChatPanel({ messages, status, error, selectedNode, onAsk, onClear, onClearNode }) {
   const isBusy = status === "answering" || status === "classifying";
 
   return (
@@ -30,16 +30,14 @@ export function ChatPanel({ messages, status, error, modelMode, onModelModeChang
         {isBusy ? (
           <div className="answering-row">
             <Loader2 size={16} className="spin" />
-            {nvidiaProgress !== null ? `Loading NVIDIA Nemotron on this device (${nvidiaProgress}%)` :
-              status === "classifying" ? "Classifying prompt with the routing model" : "Waiting for the model"}
+            {status === "classifying" ? "Classifying prompt with the routing model" : "Routing request and waiting for the model"}
           </div>
         ) : null}
       </div>
 
       {error ? <div className="chat-error">{error}</div> : null}
 
-      <PromptComposer disabled={isBusy} selectedNode={selectedNode} onAsk={onAsk} onClearNode={onClearNode}
-        modelMode={modelMode} onModelModeChange={onModelModeChange} />
+      <PromptComposer disabled={isBusy} selectedNode={selectedNode} onAsk={onAsk} onClearNode={onClearNode} />
     </section>
   );
 }

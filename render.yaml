@@ -8,11 +8,15 @@ services:
     envVars:
       - key: APP_ENV
         value: production
-      - key: PUBLIC_DEMO
+      - key: DEMO_MODE
         value: 'true'
+      - key: DEMO_ACCESS_CODE
+        sync: false
       - key: LLM_MODEL_NAME
         value: openrouter/free
       - key: LLM_MAX_RETRIES
         value: '0'
       - key: OPENROUTER_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY
         sync: false

@@ -2,16 +2,24 @@ from Ingestor import repo_ingestor
 
 
 class FakeGitHubIngestor:
-    def download_repository_zip(self, github_url):
+    def get_repository_files(self, github_url):
         return {
             "owner": "owner",
             "repo": "repo",
             "files": [
-                {"path": "src/main/Main.java", "content": "package main;\nimport game.Game;\nimport java.util.List;\npublic class Main {}"},
-                {"path": "src/game/Game.java", "content": "package game;\npublic class Game {}"},
-                {"path": "src/geometry/Point.java", "content": "package geometry;\npublic class Point {}"},
+                {"path": "src/main/Main.java", "name": "Main.java", "size_bytes": 98, "sha": "main-sha"},
+                {"path": "src/game/Game.java", "name": "Game.java", "size_bytes": 38, "sha": "game-sha"},
+                {"path": "src/geometry/Point.java", "name": "Point.java", "size_bytes": 40, "sha": "point-sha"},
             ],
         }
+
+    def get_file_content(self, owner, repo_name, file_sha):
+        return {
+            "main-sha": "package main;\nimport game.Game;\nimport java.util.List;\npublic class Main {}",
+            "game-sha": "package game;\npublic class Game {}",
+            "point-sha": "package geometry;\npublic class Point {}",
+        }[file_sha]
+
 
 def test_ingest_repo_resolves_java_internal_imports_to_repo_relative_paths(monkeypatch):
     monkeypatch.setattr(repo_ingestor, "GitHubIngestor", FakeGitHubIngestor)

@@ -11,10 +11,6 @@ from Ingestor.file_filter import FileFilter
 
 load_dotenv()
 
-MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
-MAX_SOURCE_BYTES = 8 * 1024 * 1024
-MAX_SOURCE_FILES = 1500
-
 class GitHubIngestor:
     def __init__(self, token=None, file_filter=None):
         self.token = token or os.getenv('GITHUB_TOKEN')
@@ -25,9 +21,9 @@ class GitHubIngestor:
         self.filter = file_filter or FileFilter()
 
     def parse_github_url(self, url):
-        pattern = r'https?://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?'
-        match = re.fullmatch(pattern, url)
-        if not match or match[2] in {".", ".."}:
+        pattern = r'https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$'
+        match = re.search(pattern, url)
+        if not match:
             raise ValueError("Invalid GitHub URL")
         owner, repo = match.groups()
         return owner, repo
@@ -57,38 +53,30 @@ class GitHubIngestor:
         for branch in ('main', 'master'):
             zip_url = f"https://github.com/{owner}/{repo_name}/archive/refs/heads/{branch}.zip"
             try:
-                with requests.get(zip_url, timeout=30, stream=True, headers={"User-Agent": "Repo-Analyzer"}) as resp:
-                    if resp.status_code != 200:
-                        continue
-                    content_bytes = io.BytesIO()
-                    for chunk in resp.iter_content(chunk_size=64 * 1024):
-                        if content_bytes.tell() + len(chunk) > MAX_ARCHIVE_BYTES:
-                            return {"error": "The repository archive is too large to analyze (20 MB maximum)."}
-                        content_bytes.write(chunk)
+                resp = requests.get(zip_url, timeout=60, headers={"User-Agent": "Repo-Analyzer"})
+                if resp.status_code == 200:
+                    content_bytes = resp.content
                     break
             except requests.RequestException:
-                content_bytes = None
                 continue
 
         if content_bytes is None:
             return {"error": "Could not download repository ZIP. The repository may not exist or may be private."}
 
         files_list = []
-        source_bytes = 0
         try:
-            with zipfile.ZipFile(content_bytes) as zf:
-                entries = zf.infolist()
-                if not entries:
+            with zipfile.ZipFile(io.BytesIO(content_bytes)) as zf:
+                namelist = zf.namelist()
+                if not namelist:
                     return {"error": "Downloaded ZIP archive is empty."}
 
                 # GitHub names the root folder "{repo}-{branch}/". Detect it from
                 # the first entry rather than constructing it, to handle repos whose
                 # names contain dots or other characters GitHub normalises.
-                prefix = entries[0].filename.split('/')[0] + '/'
+                prefix = namelist[0].split('/')[0] + '/'
                 prefix_len = len(prefix)
 
-                for entry in entries:
-                    name = entry.filename
+                for name in namelist:
                     if not name.startswith(prefix):
                         continue
                     rel_path = name[prefix_len:]
@@ -97,14 +85,11 @@ class GitHubIngestor:
                         continue
                     if not self.filter.is_valid(rel_path):
                         continue
-                    if len(files_list) >= MAX_SOURCE_FILES or source_bytes + entry.file_size > MAX_SOURCE_BYTES:
-                        return {"error": "The repository contains too much source to analyze (8 MB or 1,500 files maximum)."}
                     try:
-                        raw = zf.read(entry)
+                        raw = zf.read(name)
                         content = raw.decode('utf-8', errors='replace')
                     except Exception:
                         continue
-                    source_bytes += len(raw)
                     files_list.append({
                         "path": rel_path,
                         "name": rel_path.split('/')[-1],

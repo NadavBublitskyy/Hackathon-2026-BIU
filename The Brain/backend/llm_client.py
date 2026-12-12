@@ -28,7 +28,7 @@ from backend.llm_errors import LLMAuthError, LLMConfigError, LLMError, LLMRateLi
 logger = logging.getLogger(__name__)
 
 OPENROUTER_FREE_MODEL = "openrouter/free"
-PUBLIC_FREE_MODELS = (OPENROUTER_FREE_MODEL, "google/gemma-4-26b-a4b-it:free", "liquid/lfm-3-1.7b:free")
+OPENROUTER_FIRST_RESPONSE_TIMEOUT = 60.0
 NVIDIA_DEMO_MODELS = ("nvidia/nemotron-3.5-lightning-30b-a3b", "poolside/laguna-xs-2.1")
 
 
@@ -66,33 +66,28 @@ class LLMConnector:
         self._initialized = False
         # Create the reusable async HTTP client for all LLM requests.
         timeout = httpx.Timeout(timeout=settings.llm_request_timeout_seconds, connect=settings.llm_connect_timeout_seconds)
-        self._free_only = settings.demo_mode or settings.public_demo
-        base_url = "https://openrouter.ai/api/v1" if self._free_only else settings.llm_base_url.rstrip("/")
-        self._client = httpx.AsyncClient(base_url=base_url, timeout=timeout, headers=self._headers())
+        base_url = "https://openrouter.ai/api/v1" if settings.demo_mode else settings.llm_base_url.rstrip("/")
+        headers = self._headers()
+        primary_timeout = timeout
         self._nvidia = None
-        if settings.demo_mode and not settings.public_demo and settings.nvidia_api_key:
+        if settings.demo_mode and settings.nvidia_api_key:
             key = settings.nvidia_api_key.get_secret_value().strip()
             if key:
+                primary_timeout = httpx.Timeout(timeout)
+                primary_timeout.read = OPENROUTER_FIRST_RESPONSE_TIMEOUT
                 self._nvidia = httpx.AsyncClient(
                     base_url="https://integrate.api.nvidia.com/v1",
                     timeout=timeout,
                     headers={"Authorization": f"Bearer {key}"},
                 )
+        self._client = httpx.AsyncClient(base_url=base_url, timeout=primary_timeout, headers=headers)
 
     def _models(self, model_name: str | None) -> list[tuple[httpx.AsyncClient, str]]:
-        if self.settings.public_demo:
-            return [(self._client, model) for model in PUBLIC_FREE_MODELS]
         primary = OPENROUTER_FREE_MODEL if self.settings.demo_mode else model_name or self.settings.llm_model_name
         models = [(self._client, primary)]
         if self._nvidia is not None:
             models.extend((self._nvidia, model) for model in NVIDIA_DEMO_MODELS)
         return models
-
-    def _payload(self, model: str, messages: list[dict[str, str]], temperature: float, max_tokens: int) -> dict[str, Any]:
-        payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        if self.settings.public_demo:
-            payload["provider"] = {"ignore": ["nvidia"], "max_price": {"prompt": 0, "completion": 0}}
-        return payload
 
     # Build the HTTP headers required by the remote LLM API.
     def _headers(self) -> dict[str, str]:
@@ -127,13 +122,20 @@ class LLMConnector:
     async def send_messages(self, messages: list[dict[str, str]], temperature: float = 0.2, max_tokens: int = 800, model_name: str | None = None) -> LLMResult:
         last_error: LLMError | None = None
         for client, model in self._models(model_name):
-            payload = self._payload(model, messages, temperature, max_tokens)
+            payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
             try:
-                raw = await self._request_with_retries(client, "POST", "/chat/completions", json=payload)
+                request = self._request_with_retries(client, "POST", "/chat/completions", json=payload)
+                if client is self._client and self._nvidia is not None:
+                    raw = await asyncio.wait_for(request, OPENROUTER_FIRST_RESPONSE_TIMEOUT)
+                else:
+                    raw = await request
                 message = self._extract_text(raw)
-                if self._free_only and not message.strip():
+                if self.settings.demo_mode and not message.strip():
                     raise LLMError("The model returned no text.")
-                return LLMResult(message=message, raw=raw, model=(raw.get("model") or model) if self._free_only else model)
+                return LLMResult(message=message, raw=raw, model=(raw.get("model") or model) if self.settings.demo_mode else model)
+            except asyncio.TimeoutError:
+                last_error = LLMError("OpenRouter did not answer within 60 seconds.")
+                logger.warning("Model %s timed out before answering", model)
             except LLMError as exc:
                 logger.warning("Model %s failed (%s)", model, type(exc).__name__)
                 last_error = exc
@@ -143,22 +145,34 @@ class LLMConnector:
     async def stream_messages(self, messages: list[dict[str, str]], temperature: float = 0.2, max_tokens: int = 800, model_name: str | None = None, on_model: Callable[[str, bool], None] | None = None) -> AsyncIterator[str]:
         last_error: LLMError | None = None
         for index, (client, model) in enumerate(self._models(model_name)):
-            payload = self._payload(model, messages, temperature, max_tokens)
-            payload["stream"] = True
+            payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens, "stream": True}
             started = False
+            tokens = self._stream_tokens(client, payload)
             try:
-                async for token, actual_model in self._stream_tokens(client, payload):
-                    if not started and on_model is not None:
-                        on_model(actual_model or model, index > 0)
-                    started = True
+                first_token = tokens.__anext__()
+                if index == 0 and self._nvidia is not None:
+                    token, actual_model = await asyncio.wait_for(first_token, OPENROUTER_FIRST_RESPONSE_TIMEOUT)
+                else:
+                    token, actual_model = await first_token
+                if on_model is not None:
+                    on_model(actual_model or model, index > 0)
+                started = True
+                yield token
+                async for token, _ in tokens:
                     yield token
-                if not started and self._free_only:
-                    raise LLMError("The model returned no text.")
                 return
+            except StopAsyncIteration:
+                if not self.settings.demo_mode:
+                    return
+                last_error = LLMError("The model returned no text.")
+            except asyncio.TimeoutError:
+                last_error = LLMError("OpenRouter did not answer within 60 seconds.")
             except httpx.RequestError:
                 last_error = LLMError("LLM provider is unreachable.")
             except LLMError as exc:
                 last_error = exc
+            finally:
+                await tokens.aclose()
             if started:
                 raise last_error
             logger.warning("Stream from %s failed (%s)", model, type(last_error).__name__)

@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
 import { brainService } from "../services/brainService";
 import { classificationService } from "../services/classificationService";
-import { streamNvidiaInBrowser } from "../services/nvidiaBrowserService";
 import { vikiService } from "../services/vikiService";
-import { classifyQuestion, questionCategories } from "../utils/questionClassifier";
+import { questionCategories } from "../utils/questionClassifier";
 
 const createMessage = (role, content, metadata = {}) => ({
   id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -17,24 +16,18 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState("");
-  const [modelMode, setModelMode] = useState("cloud");
-  const [nvidiaProgress, setNvidiaProgress] = useState(null);
 
   const canAskRepoQuestions = useMemo(() => Boolean(repoSessionId), [repoSessionId]);
 
   const askQuestion = async (prompt) => {
     let route = null;
     let assistantMessageId = null;
-    let receivedAnswer = false;
 
     setStatus("classifying");
     setError("");
 
     try {
-      route = modelMode === "nvidia"
-        ? classifyQuestion(prompt, selectedNode)
-        : await classificationService.classifyPrompt({ prompt, selectedNode, repoSessionId })
-          .catch(() => classifyQuestion(prompt, selectedNode));
+      route = await classificationService.classifyPrompt({ prompt, selectedNode, repoSessionId });
       const userMessage = createMessage("user", prompt, { route });
       assistantMessageId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
@@ -94,57 +87,33 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
         });
       }
 
-      const readAnswer = async (iterator, isFallback = false) => {
-        for await (const { event, data } of iterator) {
-          if (event === "start" || event === "model") {
-            setMessages((currentMessages) =>
-              currentMessages.map((message) =>
-                message.id === assistantMessageId
-                  ? {
-                      ...message,
-                      metadata: {
-                        ...message.metadata,
-                        model: data.answered_by_model || data.selected_model,
-                        pathsVerified: data.paths_verified ?? message.metadata?.pathsVerified,
-                        fallbackUsed: isFallback || data.fallback_used,
-                      },
-                    }
-                  : message
-              )
-            );
-          } else if (event === "token") {
-            receivedAnswer = true;
-            setMessages((currentMessages) =>
-              currentMessages.map((message) =>
-                message.id === assistantMessageId ? { ...message, content: message.content + data.token } : message
-              )
-            );
-          } else if (event === "error") {
-            throw new Error(data.detail || "Streaming error occurred.");
-          } else if (event === "done") {
-            break;
-          }
-        }
-      };
-
-      const runNvidia = async (isFallback) => {
-        setNvidiaProgress(0);
-        try {
-          await readAnswer(streamNvidiaInBrowser(prompt, relevantContextJson, setNvidiaProgress), isFallback);
-        } finally {
-          setNvidiaProgress(null);
-        }
-      };
-
-      if (modelMode === "nvidia") {
-        await runNvidia(false);
-      } else {
-        try {
-          await readAnswer(streamIterator);
-          if (!receivedAnswer) throw new Error("No answer returned.");
-        } catch (cloudError) {
-          if (modelMode !== "fallback" || receivedAnswer) throw cloudError;
-          await runNvidia(true);
+      for await (const { event, data } of streamIterator) {
+        if (event === "start" || event === "model") {
+          setMessages((currentMessages) =>
+            currentMessages.map((message) =>
+              message.id === assistantMessageId
+                ? {
+                    ...message,
+                    metadata: {
+                      ...message.metadata,
+                      model: data.answered_by_model || data.selected_model,
+                      pathsVerified: data.paths_verified ?? message.metadata?.pathsVerified,
+                      fallbackUsed: data.fallback_used,
+                    },
+                  }
+                : message
+            )
+          );
+        } else if (event === "token") {
+          setMessages((currentMessages) =>
+            currentMessages.map((message) =>
+              message.id === assistantMessageId ? { ...message, content: message.content + data.token } : message
+            )
+          );
+        } else if (event === "error") {
+          throw new Error(data.detail || "Streaming error occurred.");
+        } else if (event === "done") {
+          break;
         }
       }
 
@@ -191,9 +160,6 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
     messages,
     status,
     error,
-    modelMode,
-    setModelMode,
-    nvidiaProgress,
     askQuestion,
     clearMessages,
   };

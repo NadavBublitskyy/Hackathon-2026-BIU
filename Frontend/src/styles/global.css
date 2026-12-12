@@ -492,26 +492,6 @@ button:disabled {
   margin-top: 10px;
 }
 
-.composer-model {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-}
-
-.composer-model select {
-  max-width: 100%;
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: white;
-  font: inherit;
-  font-size: 12px;
-}
-
-.composer-model small {
-  color: var(--text-muted);
-}
-
 .selected-context {
   display: flex;
   align-items: center;
