@@ -33,7 +33,8 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
     try {
       route = modelMode === "nvidia"
         ? classifyQuestion(prompt, selectedNode)
-        : await classificationService.classifyPrompt({ prompt, selectedNode, repoSessionId });
+        : await classificationService.classifyPrompt({ prompt, selectedNode, repoSessionId })
+          .catch(() => classifyQuestion(prompt, selectedNode));
       const userMessage = createMessage("user", prompt, { route });
       assistantMessageId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
