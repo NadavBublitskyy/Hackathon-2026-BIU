@@ -28,7 +28,7 @@ from backend.llm_errors import LLMAuthError, LLMConfigError, LLMError, LLMRateLi
 logger = logging.getLogger(__name__)
 
 OPENROUTER_FREE_MODEL = "openrouter/free"
-NVIDIA_DEMO_MODELS = ("meta/llama-3.1-8b-instruct", "meta/llama-3.3-70b-instruct")
+NVIDIA_DEMO_MODELS = ("nvidia/nemotron-3.5-lightning-30b-a3b", "poolside/laguna-xs-2.1")
 
 
 # Define a small result container for successful LLM responses.
@@ -123,7 +123,7 @@ class LLMConnector:
                 message = self._extract_text(raw)
                 if self.settings.demo_mode and not message.strip():
                     raise LLMError("The model returned no text.")
-                return LLMResult(message=message, raw=raw, model=raw.get("model") or model)
+                return LLMResult(message=message, raw=raw, model=(raw.get("model") or model) if self.settings.demo_mode else model)
             except LLMError as exc:
                 logger.warning("Model %s failed (%s)", model, type(exc).__name__)
                 last_error = exc
