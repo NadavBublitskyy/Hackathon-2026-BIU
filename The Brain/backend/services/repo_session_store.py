@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from pathlib import Path
 from typing import Any
 
 
-DATA_ROOT = Path(__file__).resolve().parents[3] / "data" / "repo_sessions"
+DATA_ROOT = Path(os.environ.get("REPO_SESSIONS_DIR") or Path(__file__).resolve().parents[3] / "data" / "repo_sessions")
 
 
 def save_repo_session(

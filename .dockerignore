@@ -48,8 +48,10 @@ build/
 
 # Ignore the real environment file because it can contain secrets.
 .env
+**/.env
 # Ignore all environment variants because they can contain secrets.
 .env.*
+**/.env.*
 
 # Ignore cloned repositories used as ingestor input data.
 data/repos/

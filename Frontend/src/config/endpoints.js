@@ -1,4 +1,4 @@
-const brainBaseUrl = import.meta.env.VITE_BRAIN_BASE_URL || "http://localhost:8000";
+const brainBaseUrl = import.meta.env.VITE_BRAIN_BASE_URL ?? "http://localhost:8000";
 
 const normalizeBaseUrl = (baseUrl) => baseUrl.replace(/\/$/, "");
 

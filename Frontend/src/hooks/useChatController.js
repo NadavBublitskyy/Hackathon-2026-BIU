@@ -88,7 +88,7 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
       }
 
       for await (const { event, data } of streamIterator) {
-        if (event === "start") {
+        if (event === "start" || event === "model") {
           setMessages((currentMessages) =>
             currentMessages.map((message) =>
               message.id === assistantMessageId
@@ -97,7 +97,7 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
                     metadata: {
                       ...message.metadata,
                       model: data.answered_by_model || data.selected_model,
-                      pathsVerified: data.paths_verified,
+                      pathsVerified: data.paths_verified ?? message.metadata?.pathsVerified,
                       fallbackUsed: data.fallback_used,
                     },
                   }

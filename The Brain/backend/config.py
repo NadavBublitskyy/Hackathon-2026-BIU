@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = Field(default=None, validation_alias="LLM_API_KEY")
     # Store the OpenRouter-specific secret API key when OPENROUTER_API_KEY is used.
     openrouter_api_key: SecretStr | None = Field(default=None, validation_alias="OPENROUTER_API_KEY")
+    nvidia_api_key: SecretStr | None = None
+    demo_mode: bool = False
+    demo_access_code: SecretStr | None = None
     # Store the connection timeout for opening the provider HTTP connection.
     llm_connect_timeout_seconds: float = 5.0
     # Store the total request timeout for provider calls.

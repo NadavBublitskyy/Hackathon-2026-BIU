@@ -40,10 +40,19 @@ async def stream_llm_response(messages: list[dict[str, str]], max_tokens: int, m
         first_event_data.update(start_data)
     # Send a first event immediately so clients can confirm the stream opened.
     yield sse_event("start", first_event_data)
+    model_data = None
+
+    def report_model(model: str, fallback: bool) -> None:
+        nonlocal model_data
+        model_data = {"answered_by_model": model, "fallback_used": fallback}
+
     # Convert LLM errors into SSE error events.
     try:
         # Stream provider tokens through the singleton LLM connector.
-        async for token in get_llm_connector().stream_messages(messages=messages, temperature=0.2, max_tokens=max_tokens, model_name=model_name):
+        async for token in get_llm_connector().stream_messages(messages=messages, temperature=0.2, max_tokens=max_tokens, model_name=model_name, on_model=report_model):
+            if model_data is not None:
+                yield sse_event("model", model_data)
+                model_data = None
             # Yield each token as soon as it arrives.
             yield sse_event("token", {"token": token})
     # Convert provider 401 errors into a frontend-clear stream error.

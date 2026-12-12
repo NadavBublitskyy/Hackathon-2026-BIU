@@ -14,7 +14,7 @@ from dataclasses import dataclass
 # Import Lock so singleton client creation is thread-safe.
 from threading import Lock
 # Import Any and AsyncIterator so prompt values, raw responses, and token streams can be typed.
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 # Import httpx so the service can call the OpenRouter/OpenAI-compatible HTTP API.
 import httpx
@@ -26,6 +26,9 @@ from backend.llm_errors import LLMAuthError, LLMConfigError, LLMError, LLMRateLi
 
 # Create a module logger so this file can report LLM setup results.
 logger = logging.getLogger(__name__)
+
+OPENROUTER_FREE_MODEL = "openrouter/free"
+NVIDIA_DEMO_MODELS = ("meta/llama-3.1-8b-instruct", "meta/llama-3.3-70b-instruct")
 
 
 # Define a small result container for successful LLM responses.
@@ -61,7 +64,25 @@ class LLMConnector:
         # Track whether the startup ping has already succeeded.
         self._initialized = False
         # Create the reusable async HTTP client for all LLM requests.
-        self._client = httpx.AsyncClient(base_url=settings.llm_base_url.rstrip("/"), timeout=httpx.Timeout(timeout=settings.llm_request_timeout_seconds, connect=settings.llm_connect_timeout_seconds), headers=self._headers())
+        timeout = httpx.Timeout(timeout=settings.llm_request_timeout_seconds, connect=settings.llm_connect_timeout_seconds)
+        base_url = "https://openrouter.ai/api/v1" if settings.demo_mode else settings.llm_base_url.rstrip("/")
+        self._client = httpx.AsyncClient(base_url=base_url, timeout=timeout, headers=self._headers())
+        self._nvidia = None
+        if settings.demo_mode and settings.nvidia_api_key:
+            key = settings.nvidia_api_key.get_secret_value().strip()
+            if key:
+                self._nvidia = httpx.AsyncClient(
+                    base_url="https://integrate.api.nvidia.com/v1",
+                    timeout=timeout,
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+
+    def _models(self, model_name: str | None) -> list[tuple[httpx.AsyncClient, str]]:
+        primary = OPENROUTER_FREE_MODEL if self.settings.demo_mode else model_name or self.settings.llm_model_name
+        models = [(self._client, primary)]
+        if self._nvidia is not None:
+            models.extend((self._nvidia, model) for model in NVIDIA_DEMO_MODELS)
+        return models
 
     # Build the HTTP headers required by the remote LLM API.
     def _headers(self) -> dict[str, str]:
@@ -89,26 +110,53 @@ class LLMConnector:
     async def close(self) -> None:
         # Release the underlying network resources.
         await self._client.aclose()
+        if self._nvidia is not None:
+            await self._nvidia.aclose()
 
     # Send an already-built list of chat messages to the remote LLM.
     async def send_messages(self, messages: list[dict[str, str]], temperature: float = 0.2, max_tokens: int = 800, model_name: str | None = None) -> LLMResult:
-        # Choose the per-request model when one is provided, otherwise use the configured default model.
-        selected_model = model_name or self.settings.llm_model_name
-        # Build the OpenAI-compatible chat completion request body.
-        payload = {"model": selected_model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        # Send the request and retry transient provider failures.
-        raw = await self._request_with_retries("POST", "/chat/completions", json=payload)
-        # Return both the extracted text and the raw provider response.
-        return LLMResult(message=self._extract_text(raw), raw=raw, model=selected_model)
+        last_error: LLMError | None = None
+        for client, model in self._models(model_name):
+            payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+            try:
+                raw = await self._request_with_retries(client, "POST", "/chat/completions", json=payload)
+                message = self._extract_text(raw)
+                if self.settings.demo_mode and not message.strip():
+                    raise LLMError("The model returned no text.")
+                return LLMResult(message=message, raw=raw, model=raw.get("model") or model)
+            except LLMError as exc:
+                logger.warning("Model %s failed (%s)", model, type(exc).__name__)
+                last_error = exc
+        raise last_error or LLMError("No model is available.")
 
     # Stream an already-built list of chat messages and yield text tokens as they arrive.
-    async def stream_messages(self, messages: list[dict[str, str]], temperature: float = 0.2, max_tokens: int = 800, model_name: str | None = None) -> AsyncIterator[str]:
-        # Choose the per-request model when one is provided, otherwise use the configured default model.
-        selected_model = model_name or self.settings.llm_model_name
-        # Build the OpenAI-compatible streaming chat completion request body.
-        payload = {"model": selected_model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens, "stream": True}
+    async def stream_messages(self, messages: list[dict[str, str]], temperature: float = 0.2, max_tokens: int = 800, model_name: str | None = None, on_model: Callable[[str, bool], None] | None = None) -> AsyncIterator[str]:
+        last_error: LLMError | None = None
+        for index, (client, model) in enumerate(self._models(model_name)):
+            payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens, "stream": True}
+            started = False
+            try:
+                async for token, actual_model in self._stream_tokens(client, payload):
+                    if not started and on_model is not None:
+                        on_model(actual_model or model, index > 0)
+                    started = True
+                    yield token
+                if not started and self.settings.demo_mode:
+                    raise LLMError("The model returned no text.")
+                return
+            except httpx.RequestError:
+                last_error = LLMError("LLM provider is unreachable.")
+            except LLMError as exc:
+                last_error = exc
+            if started:
+                raise last_error
+            logger.warning("Stream from %s failed (%s)", model, type(last_error).__name__)
+        raise last_error or LLMError("No model is available.")
+
+    async def _stream_tokens(self, client: httpx.AsyncClient, payload: dict[str, Any]) -> AsyncIterator[tuple[str, str | None]]:
         # Open a streaming HTTP response from the LLM provider.
-        async with self._client.stream("POST", "/chat/completions", json=payload) as response:
+        actual_model = None
+        async with client.stream("POST", "/chat/completions", json=payload) as response:
             # Validate the streaming HTTP status before reading tokens.
             await self._raise_for_stream_status(response)
             # Iterate over the provider's Server-Sent Event lines.
@@ -129,12 +177,13 @@ class LLMConnector:
                     break
                 # Convert the provider event JSON into a Python dictionary.
                 event = self._parse_stream_event(data)
+                actual_model = event.get("model") or actual_model
                 # Extract the next content token from the event.
                 token = self._extract_stream_token(event)
                 # Yield non-empty tokens to the FastAPI SSE response.
                 if token:
                     # Send the token to the caller immediately.
-                    yield token
+                    yield token, actual_model
 
     # Fill a human prompt template, wrap it with a system prompt, and send both to the LLM.
     async def send_message_to_llm_wrapped_by(self, system_prompt: str, human_prompt_template: str, values: dict[str, Any] | None = None, temperature: float = 0.2, max_tokens: int = 1200, model_name: str | None = None) -> LLMResult:
@@ -180,9 +229,8 @@ class LLMConnector:
             # Raise a frontend-safe parsing failure.
             raise LLMError("LLM provider returned invalid stream JSON.") from exc
         # Detect provider error events inside the stream.
-        if isinstance(event, dict) and event.get("error"):
-            # Raise the provider error as an LLM failure.
-            raise LLMError(str(event["error"]))
+        if not isinstance(event, dict) or event.get("error"):
+            raise LLMError("LLM provider returned a stream error.")
         # Return valid provider events.
         return event
 
@@ -207,7 +255,7 @@ class LLMConnector:
         return ""
 
     # Send a provider request with retries for network and temporary provider failures.
-    async def _request_with_retries(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    async def _request_with_retries(self, client: httpx.AsyncClient, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         # Calculate the total number of attempts including the first request.
         attempts = self.settings.llm_max_retries + 1
         # Run each allowed request attempt.
@@ -215,7 +263,7 @@ class LLMConnector:
             # Try the provider request for this attempt.
             try:
                 # Send the HTTP request through the reusable client.
-                response = await self._client.request(method, path, **kwargs)
+                response = await client.request(method, path, **kwargs)
                 # Convert a successful HTTP response into JSON or raise a typed error.
                 return self._handle_response(response)
             # Do not retry invalid API keys because retrying cannot fix credentials.
@@ -225,7 +273,7 @@ class LLMConnector:
             except LLMRateLimitError:
                 raise
             # Retry timeouts and network failures while attempts remain.
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            except httpx.RequestError as exc:
                 # Stop retrying after the last attempt.
                 if attempt == attempts - 1:
                     # Raise a frontend-safe provider unreachable error.

@@ -8,11 +8,15 @@ import sys
 from contextlib import asynccontextmanager
 # Import Path so this module can resolve the current project layout.
 from pathlib import Path
+from base64 import b64decode
+from binascii import Error as Base64Error
+from secrets import compare_digest
 
 # Import FastAPI so this module can create the application object.
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 # Import CORS middleware so the frontend can call this backend from the browser.
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 # Import runtime settings from the dedicated configuration module.
 from backend.config import get_settings
@@ -58,6 +62,30 @@ settings = get_settings()
 # Create the FastAPI application object.
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
+
+@app.get("/health", include_in_schema=False)
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+if settings.demo_mode:
+    if not settings.demo_access_code or not settings.demo_access_code.get_secret_value().strip():
+        raise RuntimeError("DEMO_ACCESS_CODE is required for the hosted demo.")
+    expected_credentials = f"exploar:{settings.demo_access_code.get_secret_value()}".encode()
+
+    @app.middleware("http")
+    async def require_demo_access(request: Request, call_next):
+        if request.url.path == "/health" and request.method == "GET":
+            return await call_next(request)
+        scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
+        try:
+            credentials = b64decode(encoded, validate=True) if scheme.lower() == "basic" else b""
+        except (Base64Error, ValueError):
+            credentials = b""
+        if not compare_digest(credentials, expected_credentials):
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Exploar demo"'})
+        return await call_next(request)
+
 # Add CORS middleware so configured frontend origins can call this API.
 app.add_middleware(
     # Use FastAPI's standard CORS middleware class.
@@ -86,3 +114,7 @@ app.include_router(blueprint_routes.router)
 app.include_router(graph_router, prefix="/api")
 # Register Memory endpoints.
 app.include_router(memory_router)
+
+frontend_dist = Path(__file__).resolve().parent.parent / "frontend_dist"
+if frontend_dist.is_dir():
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")

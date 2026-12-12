@@ -22,3 +22,4 @@ python-dotenv==1.0.1
 networkx==3.4.2
 # tree_sitter_languages provides parsers for the code chunker.
 tree_sitter_languages==1.10.2
+tree_sitter==0.21.3
