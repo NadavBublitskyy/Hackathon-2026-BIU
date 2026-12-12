@@ -10,6 +10,7 @@ RUN npm run build
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PUBLIC_DEMO=true \
     REPO_SESSIONS_DIR=/app/data/repo_sessions \
     ANONYMIZED_TELEMETRY=FALSE
 WORKDIR /app
