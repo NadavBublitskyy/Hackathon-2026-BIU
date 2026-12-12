@@ -202,6 +202,8 @@ class LLMConnector:
     async def _stream_tokens(self, client: httpx.AsyncClient, payload: dict[str, Any]) -> AsyncIterator[tuple[str, str | None]]:
         # Open a streaming HTTP response from the LLM provider.
         actual_model = None
+        leading_whitespace = ""
+        has_answer_text = not self._free_only
         async with client.stream("POST", "/chat/completions", json=payload) as response:
             # Validate the streaming HTTP status before reading tokens.
             await self._raise_for_stream_status(response)
@@ -228,7 +230,12 @@ class LLMConnector:
                 token = self._extract_stream_token(event)
                 # Yield non-empty tokens to the FastAPI SSE response.
                 if token:
-                    # Send the token to the caller immediately.
+                    if not has_answer_text:
+                        leading_whitespace += token
+                        if not leading_whitespace.strip():
+                            continue
+                        token = leading_whitespace
+                        has_answer_text = True
                     yield token, actual_model
 
     # Fill a human prompt template, wrap it with a system prompt, and send both to the LLM.
