@@ -87,7 +87,7 @@ class LLMConnector:
     # Build the HTTP headers required by the remote LLM API.
     def _headers(self) -> dict[str, str]:
         # Read the usable API key from settings.
-        api_key = self.settings.api_key_value
+        api_key = "exploar-fallback-smoke-test" if self.settings.demo_mode else self.settings.api_key_value
         # Fail clearly when no key was configured.
         if not api_key:
             # Raise a configuration error that routes can return to the frontend.
