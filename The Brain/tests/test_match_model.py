@@ -6,6 +6,7 @@ import asyncio
 import sys
 # Import unittest for the project's existing test style.
 import unittest
+from unittest.mock import patch
 # Import SimpleNamespace so fake LLM results can expose message and raw attributes.
 from types import SimpleNamespace
 # Import Path so the Brain directory can be added to sys.path.
@@ -56,6 +57,7 @@ class FakeConnector:
 
 # Define fake settings with only the attributes LLMConnector needs.
 class FakeSettings:
+    demo_mode = False
     # Store the provider base URL used by the real connector constructor.
     llm_base_url = "https://example.test/api/v1"
     # Store the total request timeout used by the real connector constructor.
@@ -115,7 +117,8 @@ class MatchModelTests(unittest.IsolatedAsyncioTestCase):
         # Create the router with the fake connector.
         router = MatchModel(connector)
         # Route a simple file lookup question.
-        result = await router.choose_model("Where is the getName function?", light_model, heavy_model)
+        with patch("backend.orchestrator.match_model._FORCE_LOCAL_CLASSIFIER", False):
+            result = await router.choose_model("Where is the getName function?", light_model, heavy_model)
         # Assert the selected model is the light model.
         self.assertEqual(result.selected_model, light_model)
         # Assert the difficulty metadata is easy.
