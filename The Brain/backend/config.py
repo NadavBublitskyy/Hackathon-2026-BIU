@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = Field(default=None, validation_alias="OPENROUTER_API_KEY")
     nvidia_api_key: SecretStr | None = None
     demo_mode: bool = False
+    public_demo: bool = False
     demo_access_code: SecretStr | None = None
     # Store the connection timeout for opening the provider HTTP connection.
     llm_connect_timeout_seconds: float = 5.0

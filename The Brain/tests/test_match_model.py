@@ -58,6 +58,7 @@ class FakeConnector:
 # Define fake settings with only the attributes LLMConnector needs.
 class FakeSettings:
     demo_mode = False
+    public_demo = False
     # Store the provider base URL used by the real connector constructor.
     llm_base_url = "https://example.test/api/v1"
     # Store the total request timeout used by the real connector constructor.

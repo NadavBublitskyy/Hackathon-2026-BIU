@@ -54,6 +54,7 @@ export default function App() {
               messages={chatController.messages}
               status={chatController.status}
               error={chatController.error}
+              answerStatus={chatController.answerStatus}
               selectedNode={repoSession.selectedNode}
               onAsk={chatController.askQuestion}
               onClear={chatController.clearMessages}

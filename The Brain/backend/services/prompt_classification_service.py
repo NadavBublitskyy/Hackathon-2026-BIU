@@ -254,6 +254,9 @@ def normalize_category_text(value: str) -> str:
 
 
 async def send_classifier_request(messages: list[dict[str, str]], classifier_model_name: str):
+    settings = get_settings()
+    # Keep the anonymous inference quota available for answers. The browser can route locally.
+    classifier_options = {"allow_fallback": False} if settings.public_demo else {}
     try:
         result = await asyncio.wait_for(
             get_llm_connector().send_messages(
@@ -261,6 +264,7 @@ async def send_classifier_request(messages: list[dict[str, str]], classifier_mod
                 temperature=0.0,
                 max_tokens=12,
                 model_name=classifier_model_name,
+                **classifier_options,
             ),
             timeout=CLASSIFICATION_TIMEOUT_SECONDS,
         )
@@ -270,8 +274,8 @@ async def send_classifier_request(messages: list[dict[str, str]], classifier_mod
     except (LLMAuthError, LLMConfigError):
         raise
     except LLMError:
-        fallback_model_name = get_settings().llm_model_name
-        if not fallback_model_name or fallback_model_name == classifier_model_name:
+        fallback_model_name = settings.llm_model_name
+        if settings.public_demo or not fallback_model_name or fallback_model_name == classifier_model_name:
             raise
 
     try:

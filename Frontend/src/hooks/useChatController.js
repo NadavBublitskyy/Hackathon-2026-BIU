@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { brainService } from "../services/brainService";
 import { classificationService } from "../services/classificationService";
+import { answerWithNvidia, nvidiaBrowserModel } from "../services/nvidiaBrowserService";
 import { vikiService } from "../services/vikiService";
-import { questionCategories } from "../utils/questionClassifier";
+import { classifyQuestion, questionCategories } from "../utils/questionClassifier";
 
 const createMessage = (role, content, metadata = {}) => ({
   id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -16,18 +17,22 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState("");
+  const [answerStatus, setAnswerStatus] = useState("");
 
   const canAskRepoQuestions = useMemo(() => Boolean(repoSessionId), [repoSessionId]);
 
   const askQuestion = async (prompt) => {
     let route = null;
     let assistantMessageId = null;
+    let receivedText = false;
 
     setStatus("classifying");
     setError("");
+    setAnswerStatus("");
 
     try {
-      route = await classificationService.classifyPrompt({ prompt, selectedNode, repoSessionId });
+      route = await classificationService.classifyPrompt({ prompt, selectedNode, repoSessionId })
+        .catch(() => classifyQuestion(prompt, selectedNode));
       const userMessage = createMessage("user", prompt, { route });
       assistantMessageId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
@@ -105,12 +110,23 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
             )
           );
         } else if (event === "token") {
+          receivedText = true;
           setMessages((currentMessages) =>
             currentMessages.map((message) =>
               message.id === assistantMessageId ? { ...message, content: message.content + data.token } : message
             )
           );
         } else if (event === "error") {
+          if (!receivedText && data.browser_backup) {
+            setAnswerStatus("Loading the free NVIDIA backup. The first download is about 2.5 GB.");
+            const answer = await answerWithNvidia(prompt, relevantContextJson, setAnswerStatus);
+            setMessages((currentMessages) => currentMessages.map((message) =>
+              message.id === assistantMessageId
+                ? { ...message, content: answer, metadata: { ...message.metadata, model: nvidiaBrowserModel, fallbackUsed: true } }
+                : message,
+            ));
+            break;
+          }
           throw new Error(data.detail || "Streaming error occurred.");
         } else if (event === "done") {
           break;
@@ -160,6 +176,7 @@ export const useChatController = ({ repoSessionId, selectedNode }) => {
     messages,
     status,
     error,
+    answerStatus,
     askQuestion,
     clearMessages,
   };

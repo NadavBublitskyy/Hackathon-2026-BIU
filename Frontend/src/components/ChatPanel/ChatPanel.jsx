@@ -2,7 +2,7 @@ import { Eraser, Loader2 } from "lucide-react";
 import { ChatMessage } from "../ChatMessage/ChatMessage";
 import { PromptComposer } from "../PromptComposer/PromptComposer";
 
-export function ChatPanel({ messages, status, error, selectedNode, onAsk, onClear, onClearNode }) {
+export function ChatPanel({ messages, status, error, answerStatus, selectedNode, onAsk, onClear, onClearNode }) {
   const isBusy = status === "answering" || status === "classifying";
 
   return (
@@ -30,7 +30,7 @@ export function ChatPanel({ messages, status, error, selectedNode, onAsk, onClea
         {isBusy ? (
           <div className="answering-row">
             <Loader2 size={16} className="spin" />
-            {status === "classifying" ? "Classifying prompt with the routing model" : "Routing request and waiting for the model"}
+            {answerStatus || (status === "classifying" ? "Classifying prompt with the routing model" : "Routing request and waiting for the model")}
           </div>
         ) : null}
       </div>

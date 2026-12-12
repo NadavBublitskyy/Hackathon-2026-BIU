@@ -217,7 +217,7 @@ class PromptClassificationServiceTests(unittest.IsolatedAsyncioTestCase):
         original_get_llm_connector = service.get_llm_connector
         original_get_settings = service.get_settings
         service.get_llm_connector = lambda: connector
-        service.get_settings = lambda: SimpleNamespace(llm_model_name="openrouter/auto")
+        service.get_settings = lambda: SimpleNamespace(llm_model_name="openrouter/auto", public_demo=False)
 
         try:
             result = await service.classify_prompt("hello", None, "missing-classifier-model")

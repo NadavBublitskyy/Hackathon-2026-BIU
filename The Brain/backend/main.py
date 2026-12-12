@@ -68,7 +68,7 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-if settings.demo_mode:
+if settings.demo_mode and not settings.public_demo:
     if not settings.demo_access_code or not settings.demo_access_code.get_secret_value().strip():
         raise RuntimeError("DEMO_ACCESS_CODE is required for the hosted demo.")
     expected_credentials = f"exploar:{settings.demo_access_code.get_secret_value()}".encode()
@@ -113,7 +113,8 @@ app.include_router(blueprint_routes.router)
 # Register graph helper endpoints under the backend API namespace.
 app.include_router(graph_router, prefix="/api")
 # Register Memory endpoints.
-app.include_router(memory_router)
+if not settings.public_demo:
+    app.include_router(memory_router)
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend_dist"
 if frontend_dist.is_dir():

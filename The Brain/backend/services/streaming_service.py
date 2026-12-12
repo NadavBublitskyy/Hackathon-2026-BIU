@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator
 
 # Import StreamingResponse so tokens can be sent to clients as Server-Sent Events.
 from fastapi.responses import StreamingResponse
+from backend.config import get_settings
 
 # Import the singleton connector used to stream provider tokens.
 from backend.llm_client import get_llm_connector
@@ -58,13 +59,13 @@ async def stream_llm_response(messages: list[dict[str, str]], max_tokens: int, m
     # Convert provider 401 errors into a frontend-clear stream error.
     except LLMAuthError:
         # Yield an auth error event without exposing the key.
-        yield sse_event("error", {"detail": "Invalid API Key"})
+        yield sse_event("error", {"detail": "Invalid API Key", "browser_backup": get_settings().public_demo})
         # Stop the stream after the error.
         return
     # Convert local configuration errors into a stream error.
     except LLMConfigError as exc:
         # Yield a config error event.
-        yield sse_event("error", {"detail": str(exc)})
+        yield sse_event("error", {"detail": str(exc), "browser_backup": get_settings().public_demo})
         # Stop the stream after the error.
         return
     # Convert provider/network failures into a stream error.
@@ -72,7 +73,7 @@ async def stream_llm_response(messages: list[dict[str, str]], max_tokens: int, m
         # Log the streaming failure for debugging.
         logger.warning("LLM stream failed: %s", exc)
         # Yield a provider error event.
-        yield sse_event("error", {"detail": str(exc)})
+        yield sse_event("error", {"detail": str(exc), "browser_backup": get_settings().public_demo})
         # Stop the stream after the error.
         return
     # Yield a final event so clients know the markdown stream is complete.
