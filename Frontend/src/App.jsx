@@ -54,6 +54,9 @@ export default function App() {
               messages={chatController.messages}
               status={chatController.status}
               error={chatController.error}
+              modelMode={chatController.modelMode}
+              onModelModeChange={chatController.setModelMode}
+              nvidiaProgress={chatController.nvidiaProgress}
               selectedNode={repoSession.selectedNode}
               onAsk={chatController.askQuestion}
               onClear={chatController.clearMessages}

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { RouteBadge } from "../RouteBadge/RouteBadge";
 import { questionCategories } from "../../utils/questionClassifier";
 
-export function PromptComposer({ disabled, selectedNode, onAsk, onClearNode }) {
+export function PromptComposer({ disabled, selectedNode, onAsk, onClearNode, modelMode, onModelModeChange }) {
   const [prompt, setPrompt] = useState("");
   const route = prompt.trim() ? { category: questionCategories.PENDING, label: "LLM route" } : null;
   const canSend = prompt.trim() && !disabled;
@@ -47,7 +47,15 @@ export function PromptComposer({ disabled, selectedNode, onAsk, onClearNode }) {
       />
 
       <div className="composer-footer">
-        <RouteBadge route={route} />
+        <div className="composer-model">
+          <RouteBadge route={route} />
+          <select aria-label="Chat model" value={modelMode} disabled={disabled} onChange={(event) => onModelModeChange(event.target.value)}>
+            <option value="cloud">OpenRouter (free)</option>
+            <option value="fallback">OpenRouter + NVIDIA backup (2.6 GB)</option>
+            <option value="nvidia">NVIDIA on this device (2.6 GB)</option>
+          </select>
+          {modelMode !== "cloud" ? <small>First use downloads the model. WebGPU required.</small> : null}
+        </div>
         <button type="submit" disabled={!canSend}>
           <Send size={16} />
           Send
